@@ -24,10 +24,13 @@ import {
   toPack,
   vehiclesFromListingHtml,
 } from "./dealer-inventory.mjs";
-import { header, isRetryableHttp, retryDelayMs } from "./http-retry.mjs";
+import { header, isBlockedHttp, isRetryableHttp, retryDelayMs } from "./http-retry.mjs";
+import { overlayLiveTotalsFromBrowser } from "./refresh-vdp-prices.mjs";
 
 const require = createRequire(import.meta.url);
 const soldWatch = require("../sold-watch.js");
+const photos = require("../photos.js");
+const liveInv = require("../inventory-live.js");
 
 const PAGE_SIZE = 24;
 const SUCCESS_GAP_MS = 8000;
@@ -101,6 +104,17 @@ async function gotoWithRetry(page, url) {
     const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
     lastStatus = resp?.status?.() || 0;
     const html = await page.content();
+    if (isBlockedHttp(lastStatus)) {
+      if (attempt >= 1) {
+        const err = new Error(`blocked fetching ${url} (last HTTP ${lastStatus})`);
+        err.blocked = true;
+        err.status = lastStatus;
+        throw err;
+      }
+      console.log(`HTTP ${lastStatus} ${url} — datacenter likely blocked, retry once`);
+      await page.waitForTimeout(8000);
+      continue;
+    }
     if (!isRetryableHttp(lastStatus, html) && html.length > 2000) {
       return { resp, html, status: lastStatus };
     }
@@ -110,7 +124,10 @@ async function gotoWithRetry(page, url) {
     if (attempt === MAX_RETRIES) break;
     await page.waitForTimeout(delay);
   }
-  throw new Error(`blocked fetching ${url} (last HTTP ${lastStatus}) after Retry-After/backoff`);
+  const err = new Error(`blocked fetching ${url} (last HTTP ${lastStatus}) after Retry-After/backoff`);
+  err.blocked = isBlockedHttp(lastStatus);
+  err.status = lastStatus;
+  throw err;
 }
 
 function listingUrl(base, { start, make, pageSize } = {}) {
@@ -132,10 +149,17 @@ function haveForMake(breakdown, facet) {
 
 async function collectListingPage(page, url, label) {
   const got = await gotoWithRetry(page, url);
-  await page.waitForTimeout(SUCCESS_GAP_MS);
-  const vehicles = vehiclesFromListingHtml(got.html);
+  await page
+    .waitForFunction(
+      () => (document.documentElement.outerHTML.match(/inventoryButtons/g) || []).length >= 1,
+      { timeout: 12000 }
+    )
+    .catch(() => {});
+  await page.waitForTimeout(Math.min(SUCCESS_GAP_MS, 1500));
+  const html = await page.content();
+  const vehicles = vehiclesFromListingHtml(html);
   console.log(`${label}: ${vehicles.length} on ${url}`);
-  return { html: got.html, vehicles };
+  return { html, vehicles };
 }
 
 async function pullPagedListing(page, source) {
@@ -260,6 +284,13 @@ async function main() {
     } catch (e) {
       errors.push(`${source.name}: ${e.message || e}`);
       console.error(e);
+      if (e?.blocked || e?.status === 403) {
+        console.warn(
+          "Dealer site blocked this GitHub runner (HTTP 403). Keeping existing packs.json. Refresh packs in the Chrome extension — Jed's browser is not blocked like Actions datacenters."
+        );
+        await browser.close();
+        process.exit(0);
+      }
     }
   }
 
@@ -289,7 +320,9 @@ async function main() {
     process.exit(2);
   }
 
-  const packs = vehicles.map(toPack);
+  const packs = photos.dropRepeatedPhotos(
+    liveInv.mergeLiveWithPrevious(previous.packs || [], vehicles.map(toPack))
+  );
   if (packs.some((p) => /lake country|boucher|nissanlakecountry|hyundailakecountry/i.test(p.rooftop + p.vdpUrl))) {
     await browser.close();
     throw new Error("Refusing to write old-dealership URLs into packs.json");
@@ -302,6 +335,10 @@ async function main() {
   for (const pk of packs) {
     pk.keyEquipment = buildKeyEquipment(pk.features || [], pk);
   }
+
+  const priced = await overlayLiveTotalsFromBrowser(ctx, packs, { concurrency: 1 });
+  packs.splice(0, packs.length, ...priced.packs);
+  console.log(`VDP Total Sale Price overlay: ${priced.found} found, ${priced.missing} missing`);
   await browser.close();
 
   const generatedAt = new Date().toISOString();
@@ -331,6 +368,9 @@ async function main() {
     soldSinceLast: sold.length,
     sold,
     soldHistory,
+    priceNote: "price is the live VDP Total Sale Price; never computed as asking + fees",
+    vdpPriceFound: priced.found,
+    vdpPriceMissing: priced.missing,
     packs,
   };
   fs.writeFileSync("packs.json", JSON.stringify(out));
