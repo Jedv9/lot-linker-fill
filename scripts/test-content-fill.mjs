@@ -13,7 +13,7 @@ const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta
 const background = readFileSync(new URL("../background.js", import.meta.url), "utf8");
 const zipBuild = readFileSync(new URL("./build-zip.sh", import.meta.url), "utf8");
 
-assert.equal(manifest.version, "2.7.1");
+assert.equal(manifest.version, "2.7.2");
 assert.deepEqual(manifest.content_scripts[0].js, ["vdp-price.js", "listing-copy.js", "photos.js", "content-fb.js"]);
 assert.ok(manifest.content_scripts.some((c) => c.js.includes("content-dealer.js")));
 assert.ok(manifest.permissions.includes("scripting"));

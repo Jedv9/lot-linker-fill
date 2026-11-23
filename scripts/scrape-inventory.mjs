@@ -25,11 +25,12 @@ import {
   vehiclesFromListingHtml,
 } from "./dealer-inventory.mjs";
 import { header, isBlockedHttp, isRetryableHttp, retryDelayMs } from "./http-retry.mjs";
-import { overlayLiveTotals } from "./refresh-vdp-prices.mjs";
+import { overlayLiveTotalsFromBrowser } from "./refresh-vdp-prices.mjs";
 
 const require = createRequire(import.meta.url);
 const soldWatch = require("../sold-watch.js");
 const photos = require("../photos.js");
+const liveInv = require("../inventory-live.js");
 
 const PAGE_SIZE = 24;
 const SUCCESS_GAP_MS = 8000;
@@ -148,10 +149,17 @@ function haveForMake(breakdown, facet) {
 
 async function collectListingPage(page, url, label) {
   const got = await gotoWithRetry(page, url);
-  await page.waitForTimeout(SUCCESS_GAP_MS);
-  const vehicles = vehiclesFromListingHtml(got.html);
+  await page
+    .waitForFunction(
+      () => (document.documentElement.outerHTML.match(/inventoryButtons/g) || []).length >= 1,
+      { timeout: 12000 }
+    )
+    .catch(() => {});
+  await page.waitForTimeout(Math.min(SUCCESS_GAP_MS, 1500));
+  const html = await page.content();
+  const vehicles = vehiclesFromListingHtml(html);
   console.log(`${label}: ${vehicles.length} on ${url}`);
-  return { html: got.html, vehicles };
+  return { html, vehicles };
 }
 
 async function pullPagedListing(page, source) {
@@ -312,7 +320,9 @@ async function main() {
     process.exit(2);
   }
 
-  const packs = photos.dropRepeatedPhotos(vehicles.map(toPack));
+  const packs = photos.dropRepeatedPhotos(
+    liveInv.mergeLiveWithPrevious(previous.packs || [], vehicles.map(toPack))
+  );
   if (packs.some((p) => /lake country|boucher|nissanlakecountry|hyundailakecountry/i.test(p.rooftop + p.vdpUrl))) {
     await browser.close();
     throw new Error("Refusing to write old-dealership URLs into packs.json");
@@ -325,11 +335,11 @@ async function main() {
   for (const pk of packs) {
     pk.keyEquipment = buildKeyEquipment(pk.features || [], pk);
   }
-  await browser.close();
 
-  const priced = await overlayLiveTotals(packs);
+  const priced = await overlayLiveTotalsFromBrowser(ctx, packs, { concurrency: 1 });
   packs.splice(0, packs.length, ...priced.packs);
   console.log(`VDP Total Sale Price overlay: ${priced.found} found, ${priced.missing} missing`);
+  await browser.close();
 
   const generatedAt = new Date().toISOString();
   const snapshot = soldWatch.buildSoldSnapshot({

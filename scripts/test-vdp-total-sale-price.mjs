@@ -95,7 +95,10 @@ assert.match(popup, /priceWarn|PRICE MISSING|missing Total Sale Price/);
 assert.match(popup, /collectUsedInventory/);
 assert.match(popup, /overlayVdpTotals\(\[selected\]\)/);
 assert.match(popup, /used-inventory/);
-assert.match(scraper, /overlayLiveTotals/);
+assert.match(scraper, /overlayLiveTotalsFromBrowser/);
+const refresh = readFileSync(new URL("./refresh-vdp-prices.mjs", import.meta.url), "utf8");
+assert.match(refresh, /overlayLiveTotalsFromBrowser/);
+assert.match(refresh, /Total Sale Price/);
 assert.doesNotMatch(readFileSync(new URL("../listing-copy.js", import.meta.url), "utf8"), /base \+ DEALER_FEES/);
 
 console.log("vdp total sale price ok · ES 350 46298/479/38 → read 46815 not computed 47015");

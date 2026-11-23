@@ -78,7 +78,7 @@ assert.equal(isRetryableHttp(403), false);
 assert.match(scraper, /Retry-After/);
 assert.match(scraper, /shouldWritePacks/);
 assert.match(scraper, /soldHistory/);
-assert.match(scraper, /overlayLiveTotals/);
+assert.match(scraper, /overlayLiveTotalsFromBrowser/);
 assert.match(scraper, /dropRepeatedPhotos/);
 assert.match(scraper, /isBlockedHttp|HTTP 403/);
 assert.match(scraper, /process\.exit\(0\)/);

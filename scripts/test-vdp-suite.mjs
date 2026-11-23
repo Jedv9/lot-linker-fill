@@ -112,8 +112,8 @@ test("/certified/ and /used/ URLs are dealer vehicle URLs", () => {
   }
 });
 
-test("manifest 2.7.1 has tab reader permissions", () => {
-  assert.equal(manifest.version, "2.7.1");
+test("manifest 2.7.2 has tab reader permissions", () => {
+  assert.equal(manifest.version, "2.7.2");
   assert.ok(manifest.permissions.includes("scripting"));
   assert.ok(manifest.permissions.includes("tabs"));
   assert.ok(manifest.host_permissions.some((h) => h === "https://www.lexusofbrookfield.com/*"));
